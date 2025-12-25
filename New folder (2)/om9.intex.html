@@ -1,0 +1,305 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Cloud Ladder Manager - Pro</title>
+    <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-app.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-database.js"></script>
+
+    <style>
+        body { font-family: 'Segoe UI', sans-serif; background: #f0f4f8; padding: 10px; margin: 0; }
+        .container { max-width: 1100px; margin: auto; background: white; padding: 15px; border-radius: 12px; box-shadow: 0 5px 15px rgba(0,0,0,0.1); }
+        
+        .header { display: flex; flex-direction: column; gap: 10px; border-bottom: 2px solid #3498db; padding-bottom: 15px; margin-bottom: 20px; }
+        #searchInput { width: 100%; padding: 12px; border: 1px solid #ddd; border-radius: 8px; font-size: 16px; }
+
+        form { display: flex; flex-direction: column; gap: 12px; background: #f9f9f9; padding: 15px; border-radius: 10px; margin-bottom: 20px;}
+        input, textarea, button { font-size: 16px; padding: 12px; border: 1px solid #ddd; border-radius: 6px; width: 100%; box-sizing: border-box; }
+        
+        .summary { display: flex; gap: 10px; margin: 15px 0; flex-wrap: wrap; }
+        .stat-card { flex: 1; min-width: 120px; padding: 12px; border-radius: 8px; color: white; text-align: center; font-weight: bold; }
+        .bg-blue { background: #3498db; }
+        .bg-green { background: #27ae60; }
+        .bg-orange { background: #e67e22; }
+
+        #saveBtn { background: #3498db; color: white; border: none; font-size: 18px; cursor: pointer; font-weight: bold; }
+        
+        table { width: 100%; border-collapse: collapse; margin-top: 20px; }
+        
+        /* Modal Popup for QR */
+        .modal { display: none; position: fixed; z-index: 100; left: 0; top: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.6); }
+        .modal-content { background: white; margin: 15% auto; padding: 20px; border-radius: 12px; width: 280px; text-align: center; position: relative; box-shadow: 0 4px 20px rgba(0,0,0,0.2); }
+        .close-modal { position: absolute; right: 15px; top: 10px; font-size: 24px; cursor: pointer; color: #666; }
+
+        #printableBill { display: none; }
+        
+        @media print {
+            body * { visibility: hidden; }
+            #printableBill, #printableBill * { visibility: visible; }
+            #printableBill { display: block; position: absolute; left: 0; top: 0; width: 100%; padding: 40px; border: none; }
+        }
+
+        @media screen and (max-width: 768px) {
+            table, thead, tbody, th, td, tr { display: block; }
+            thead tr { position: absolute; top: -9999px; left: -9999px; }
+            tr { border: 1px solid #ccc; margin-bottom: 15px; border-radius: 8px; padding: 10px; background: #fff; }
+            td { border: none; position: relative; padding-left: 50% !important; text-align: right; border-bottom: 1px solid #eee; min-height: 35px; }
+            td:before { position: absolute; left: 10px; width: 45%; text-align: left; font-weight: bold; color: #34495e; }
+            td:nth-of-type(1):before { content: "Customer"; }
+            td:nth-of-type(2):before { content: "Item"; }
+            td:nth-of-type(3):before { content: "Dates/Time"; }
+            td:nth-of-type(4):before { content: "Status"; }
+            td:nth-of-type(5):before { content: "Cost"; }
+            td:nth-of-type(6):before { content: "Action"; }
+        }
+
+        @media screen and (min-width: 769px) {
+            .header { flex-direction: row; justify-content: space-between; align-items: center; }
+            #searchInput { width: 300px; }
+            form { display: grid; grid-template-columns: repeat(2, 1fr); }
+            .full { grid-column: 1 / -1; }
+            th { background: #34495e; color: white; padding: 12px; text-align: left; }
+            td { padding: 12px; border-bottom: 1px solid #eee; }
+        }
+
+        .status-badge { padding: 4px 8px; border-radius: 4px; font-size: 12px; font-weight: bold; }
+        .pending { background: #ffeaa7; color: #d35400; }
+        .returned { background: #55efc4; color: #00b894; }
+        
+        .btn-group { display: flex; gap: 5px; flex-wrap: wrap; justify-content: flex-end; }
+        .action-btn { color: white; padding: 8px 10px; border: none; width: auto; border-radius: 4px; cursor: pointer; font-size: 14px; }
+        .edit-btn { background: #34495e; }
+        .print-btn { background: #27ae60; }
+        .pay-btn { background: #e67e22; }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <div class="header">
+        <h2>Ladder Lending Cloud</h2>
+        <input type="text" id="searchInput" placeholder="Search Name or Mobile..." onkeyup="search()">
+    </div>
+
+    <div class="summary">
+        <div class="stat-card bg-blue">Total Records<br><span id="count">0</span></div>
+        <div class="stat-card bg-green">Total Earnings<br>?<span id="earnings">0</span></div>
+        <div class="stat-card bg-orange">Today's Earnings<br>?<span id="todayEarnings">0</span></div>
+    </div>
+
+    <form id="lendingForm">
+        <input type="hidden" id="recordId">
+        <input type="text" id="ladderLender" placeholder="Item Name" required>
+        <input type="text" id="lenderName" placeholder="Customer Name" required>
+        <input type="tel" id="mobile" placeholder="Mobile Number" required>
+        <input type="datetime-local" id="startDate" required onchange="updateCalc()">
+        <input type="datetime-local" id="returnDate" placeholder="Return Date/Time" onchange="updateCalc()">
+        <input type="text" id="costDisplay" placeholder="Cost: ?0" readonly>
+        <textarea id="address" class="full" placeholder="Address"></textarea>
+        <button type="submit" id="saveBtn" class="full">Save to Cloud</button>
+    </form>
+
+    <table id="recordsTable">
+        <thead>
+            <tr>
+                <th>Customer</th>
+                <th>Item</th>
+                <th>Dates & Time</th>
+                <th>Status</th>
+                <th>Total Cost</th>
+                <th>Action</th>
+            </tr>
+        </thead>
+        <tbody id="tableBody"></tbody>
+    </table>
+</div>
+
+<div id="paymentModal" class="modal">
+    <div class="modal-content">
+        <span class="close-modal" onclick="closeModal()">&times;</span>
+        <h3 style="margin-top:0;">SHIVANSH</h3>
+        <p>Pay: <strong>?<span id="modalAmount">0</span></strong></p>
+        <img id="modalQr" src="" style="width:200px; height:200px; border: 1px solid #eee; margin-bottom: 10px;">
+        <p style="font-size:12px; color:#666;">7084524589@fam</p>
+    </div>
+</div>
+
+<div id="printableBill">
+    <h1 style="text-align: center; color: #2c3e50;">INVOICE</h1>
+    <p style="text-align: center;"><strong>Ladder Lending Cloud</strong></p>
+    <hr>
+    <div style="margin: 20px 0; font-size: 18px; line-height: 1.6;">
+        <p><strong>Bill To:</strong> <span id="billName"></span></p>
+        <p><strong>Mobile:</strong> <span id="billMobile"></span></p>
+        <p><strong>Item Borrowed:</strong> <span id="billItem"></span></p>
+        <p><strong>Lending Period:</strong> <span id="billPeriod"></span></p>
+        <p><strong>Total Days:</strong> <span id="billDays"></span></p>
+    </div>
+    <hr>
+    <h2 style="text-align: right;">Total Amount Payable: ?<span id="billTotal"></span></h2>
+    <p style="margin-top: 50px; text-align: center; color: #7f8c8d;">Thank you for your business!</p>
+</div>
+
+<script>
+    // Firebase Cloud configuration
+    const firebaseConfig = {
+        apiKey: "AIzaSyBMqkgaRe__tWeqeCSPnBEr1ba4JcsA3L0",
+        authDomain: "shivansh-ladder-lending.firebaseapp.com",
+        databaseURL: "https://shivansh-ladder-lending-default-rtdb.firebaseio.com",
+        projectId: "shivansh-ladder-lending",
+        storageBucket: "shivansh-ladder-lending.firebasestorage.app",
+        messagingSenderId: "1089316866992",
+        appId: "1:1089316866992:web:eda68585ecfe4c6e932475"
+    };
+
+    firebase.initializeApp(firebaseConfig);
+    const database = firebase.database();
+    const recordsRef = database.ref('lending_data');
+    const RATE = 30; // 30 Rupees per day
+
+    function updateCalc() {
+        const s = document.getElementById('startDate').value;
+        const e = document.getElementById('returnDate').value;
+        if(s && e) {
+            const diffMs = Math.abs(new Date(e) - new Date(s));
+            const days = Math.ceil(diffMs / (1000 * 60 * 60 * 24));
+            document.getElementById('costDisplay').value = "?" + (days * RATE);
+        }
+    }
+
+    document.getElementById('lendingForm').onsubmit = function(e) {
+        e.preventDefault();
+        const id = document.getElementById('recordId').value;
+        const s = document.getElementById('startDate').value;
+        const eDate = document.getElementById('returnDate').value;
+        let days = 0;
+        if(s && eDate) days = Math.ceil(Math.abs(new Date(eDate) - new Date(s)) / (1000*60*60*24));
+
+        const entry = {
+            ladderLender: document.getElementById('ladderLender').value,
+            lenderName: document.getElementById('lenderName').value,
+            mobile: document.getElementById('mobile').value,
+            startDate: s,
+            returnDate: eDate || "",
+            noOfDays: days,
+            address: document.getElementById('address').value
+        };
+
+        if(id === "") {
+            recordsRef.push(entry);
+        } else {
+            database.ref('lending_data/' + id).set(entry).then(() => {
+                document.getElementById('recordId').value = "";
+                document.getElementById('saveBtn').innerText = "Save to Cloud";
+            });
+        }
+        this.reset();
+        document.getElementById('costDisplay').value = "Cost: ?0";
+    };
+
+    // Load data from cloud
+    recordsRef.on('value', (snap) => {
+        const data = snap.val();
+        const body = document.getElementById('tableBody');
+        body.innerHTML = '';
+        let totalCash = 0;
+        let todayCash = 0;
+        let count = 0;
+        const today = new Date().toISOString().split('T')[0];
+
+        if(data) {
+            Object.keys(data).forEach(key => {
+                const r = data[key];
+                const isRet = r.returnDate !== "";
+                const cost = isRet ? (r.noOfDays * RATE) : 0;
+                
+                if(isRet) {
+                    totalCash += cost;
+                    if(r.returnDate.split('T')[0] === today) todayCash += cost;
+                }
+                count++;
+
+                body.innerHTML += `
+                    <tr>
+                        <td><strong>${r.lenderName}</strong><br><small>${r.mobile}</small></td>
+                        <td>${r.ladderLender}</td>
+                        <td><small>IN: ${r.startDate.replace('T', ' ')}<br>OUT: ${r.returnDate ? r.returnDate.replace('T', ' ') : '---'}</small></td>
+                        <td><span class="status-badge ${isRet ? 'returned' : 'pending'}">${isRet ? 'Returned' : 'Pending'}</span></td>
+                        <td>?${cost}</td>
+                        <td>
+                            <div class="btn-group">
+                                <button class="action-btn edit-btn" onclick="editRec('${key}')">Edit</button>
+                                <button class="action-btn print-btn" onclick="generateBill('${key}')">Bill</button>
+                                <button class="action-btn pay-btn" onclick="showPayment('${cost}')">Pay</button>
+                            </div>
+                        </td>
+                    </tr>`;
+            });
+        }
+        document.getElementById('count').innerText = count;
+        document.getElementById('earnings').innerText = totalCash;
+        document.getElementById('todayEarnings').innerText = todayCash;
+    });
+
+    // Modal QR function
+    function showPayment(amount) {
+        if(amount <= 0) {
+            alert("Return the item first to calculate cost!");
+            return;
+        }
+        document.getElementById('modalAmount').innerText = amount;
+        const upiUrl = `upi://pay?pa=7084524589@fam&pn=SHIVANSH&am=${amount}&cu=INR`;
+        document.getElementById('modalQr').src = `https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=${encodeURIComponent(upiUrl)}`;
+        document.getElementById('paymentModal').style.display = "block";
+    }
+
+    function closeModal() {
+        document.getElementById('paymentModal').style.display = "none";
+    }
+
+    function editRec(key) {
+        database.ref('lending_data/' + key).once('value', (snap) => {
+            const r = snap.val();
+            document.getElementById('ladderLender').value = r.ladderLender;
+            document.getElementById('lenderName').value = r.lenderName;
+            document.getElementById('mobile').value = r.mobile;
+            document.getElementById('startDate').value = r.startDate;
+            document.getElementById('returnDate').value = r.returnDate;
+            document.getElementById('address').value = r.address || "";
+            document.getElementById('recordId').value = key;
+            document.getElementById('saveBtn').innerText = "Update Cloud Record";
+            updateCalc();
+            window.scrollTo(0,0);
+        });
+    }
+
+    function generateBill(key) {
+        database.ref('lending_data/' + key).once('value', (snap) => {
+            const r = snap.val();
+            document.getElementById('billName').innerText = r.lenderName;
+            document.getElementById('billMobile').innerText = r.mobile;
+            document.getElementById('billItem').innerText = r.ladderLender;
+            document.getElementById('billPeriod').innerText = r.startDate.replace('T',' ') + " to " + (r.returnDate ? r.returnDate.replace('T',' ') : 'Pending');
+            document.getElementById('billDays').innerText = r.noOfDays || 0;
+            document.getElementById('billTotal').innerText = (r.noOfDays * RATE) || 0;
+            window.print();
+        });
+    }
+
+    function search() {
+        const filter = document.getElementById('searchInput').value.toUpperCase();
+        const rows = document.getElementById('tableBody').getElementsByTagName('tr');
+        for (let i = 0; i < rows.length; i++) {
+            const txt = rows[i].innerText || rows[i].textContent;
+            rows[i].style.display = txt.toUpperCase().indexOf(filter) > -1 ? "" : "none";
+        }
+    }
+
+    window.onclick = function(event) {
+        const modal = document.getElementById('paymentModal');
+        if (event.target == modal) closeModal();
+    }
+</script>
+</body>
+</html>
